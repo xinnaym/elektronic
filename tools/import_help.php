@@ -153,17 +153,11 @@ if ($doParse) {
                 }
             }
 
-            // Формируем краткую сводку
+            // Формируем краткую сводку (без технических key=value)
             $summaryParts = [];
             if ($cls['subtype'] !== '') $summaryParts[] = $cls['subtype'];
             if ($cls['origin'] === 'rus') $summaryParts[] = 'отечественный';
             if ($cls['origin'] === 'foreign') $summaryParts[] = 'зарубежный';
-            foreach ($vals as $ak => $av) {
-                if (isset($av['min'])) {
-                    $rngStr = ($av['min'] === $av['max']) ? (string)$av['min'] : ($av['min'] . '...' . $av['max']);
-                    $summaryParts[] = "$ak=$rngStr";
-                }
-            }
 
             $records[] = [
                 'type_slug' => $cls['type'],
