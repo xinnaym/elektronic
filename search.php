@@ -382,7 +382,7 @@ header('Content-Type: text/html; charset=utf-8');
 <title>Электроника. Поиск компонентов</title>
 <link href="style.css" rel="stylesheet" type="text/css" />
 </head>
-<body>
+<body class="search-page">
 <div id="container">
   <div id="top">
     <a name="top1"></a>
@@ -460,10 +460,6 @@ header('Content-Type: text/html; charset=utf-8');
         <p id="results-empty" class="search-empty"<?= ($hasSearched && empty($rows)) ? '' : ' style="display:none;"' ?>>По заданным параметрам компоненты не найдены.</p>
       </div>
     <?php endif; ?>
-
-    <br>
-    <hr>
-    <a href="#top1"><img src="images/up.png" width="24" height="24" alt="Наверх"></a>
   </div>
 
   <div id="footer">

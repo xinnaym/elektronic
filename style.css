@@ -673,6 +673,16 @@ cursor: pointer;
 
 
 /* ------------- SEARCH PAGE --------------- */
+body.search-page #container {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+body.search-page #content {
+  flex: 1 0 auto;
+}
+
 .search-panel {
   background: #e6eef4;
   border: 2px solid #0D729D;
