@@ -1,5 +1,10 @@
 Options -Indexes
 
+# Существующие .html страницы сайта хранятся в windows-1251
+<FilesMatch "\.html?$">
+    ForceType "text/html; charset=windows-1251"
+</FilesMatch>
+
 # Запрет прямого доступа к служебным директориям (Apache 2.2 и 2.4)
 <IfModule mod_rewrite.c>
     RewriteEngine On

@@ -65,6 +65,13 @@ function normalize_name_translit(string $s): string
  */
 function detect_unit_multiplier(string $text, string $attrKey = ''): float
 {
+    // Различаем мОм (миллиом) и МОм (мегаом) до приведения к нижнему регистру
+    if (preg_match('/(?:^|[\s\d,;])мОм(?:$|[\s,;.\)])/u', $text)) {
+        if ($attrKey === '' || preg_match('/^(r_|r$)/', $attrKey)) {
+            return 1e-3;
+        }
+    }
+
     $t = utf8_lower($text);
     // Нормализуем смешанную кириллицу/латиницу в единицах (напр., мA -> ма)
     $t = strtr($t, ['a' => 'а', 'b' => 'в', 'c' => 'с', 'e' => 'е', 'k' => 'к', 'm' => 'м', 'o' => 'о', 'p' => 'р', 'x' => 'х']);
@@ -76,6 +83,8 @@ function detect_unit_multiplier(string $text, string $attrKey = ''): float
     elseif (preg_match('/^(r_|r$)/', $attrKey)) $family = 'res';
     elseif (preg_match('/^(c_|c$)/', $attrKey)) $family = 'cap';
     elseif (preg_match('/^(f_|f$)/', $attrKey)) $family = 'freq';
+    elseif (preg_match('/^(t_|t$)/', $attrKey)) $family = 'time';
+    elseif ($attrKey === 'luminous_intensity') $family = 'lum';
 
     if ($family === '' || $family === 'current') {
         if (preg_match('/(?:^|[\s\d,;])(мка|uа)(?:$|[\s,;.\)])/u', $t)) return 1e-6;
@@ -104,6 +113,16 @@ function detect_unit_multiplier(string $text, string $attrKey = ''): float
         if (preg_match('/(?:^|[\s\d,;])(мгц|mhz)(?:$|[\s,;.\)])/u', $t)) return 1e6;
         if (preg_match('/(?:^|[\s\d,;])(кгц|khz)(?:$|[\s,;.\)])/u', $t)) return 1e3;
     }
+    if ($family === 'time') {
+        if (preg_match('/(?:^|[\s\d,;])(нс|ns)(?:$|[\s,;.\)])/u', $t)) return 1e-9;
+        if (preg_match('/(?:^|[\s\d,;])(мкс|us|µs)(?:$|[\s,;.\)])/u', $t)) return 1e-6;
+        if (preg_match('/(?:^|[\s\d,;])(мс|ms)(?:$|[\s,;.\)])/u', $t)) return 1e-3;
+    }
+    if ($family === 'lum') {
+        // Базовая единица для силы света — мкд (милликандела)
+        if (preg_match('/(?:^|[\s\d,;])(мккд)(?:$|[\s,;.\)])/u', $t)) return 1e-3;
+        if (preg_match('/(?:^|[\s\d,;])(кд)(?:$|[\s,;.\)])/u', $t)) return 1e3;
+    }
 
     return 1.0;
 }
@@ -127,6 +146,22 @@ function parse_numeric_range(string $raw, float $labelMult = 1.0, string $attrKe
 
     // Убираем единицы в конце, чтобы не мешали парсингу
     $numPattern = '([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)';
+
+    // Диапазон "от X ... до Y ..." (возможно с разными единицами)
+    if (preg_match('/от\s+(.+?)\s+до\s+(.+)/iu', $s, $m)) {
+        $p1 = parse_numeric_range($m[1], $labelMult, $attrKey);
+        $p2 = parse_numeric_range($m[2], $labelMult, $attrKey);
+        if ($p1 !== null && $p2 !== null) {
+            return ['min' => min($p1['min'], $p2['min']), 'max' => max($p1['max'], $p2['max'])];
+        }
+    }
+
+    // Номинал с допуском: 5±0.25
+    if (preg_match('/' . $numPattern . '\s*±\s*' . $numPattern . '/u', $s, $m)) {
+        $nom = (float)$m[1] * $mult;
+        $delta = abs((float)$m[2]) * $mult;
+        return ['min' => $nom - $delta, 'max' => $nom + $delta];
+    }
 
     // Диапазон: a ... b / a..b / a - b / a–b
     if (preg_match('/' . $numPattern . '\s*(?:\.{2,3}|–|—|-)\s*' . $numPattern . '/u', $s, $m)) {

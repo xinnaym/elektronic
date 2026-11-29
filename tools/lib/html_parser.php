@@ -98,9 +98,32 @@ function map_label_to_attr(string $typeSlug, string $label): ?string
         if (preg_match('/рассеиваемая мощность|мощность.*коллектора|pк max|pк макс|pc max|pк\b/u', $l)) return 'p_c_max';
         if (preg_match('/граничная частота|fгр|ft\b/u', $l)) return 'f_gr';
     } elseif ($typeSlug === 'transistor_fet') {
+        if (preg_match('/сопротивлен.*(?:канал|сток.?исток|включен)|rси|rds/u', $l)) return 'r_ds_on';
+        if (preg_match('/ток сток|максимальный ток сток|iси max|iси макс|iс max|iс макс|iс\b|id\b/u', $l)) return 'i_d_max';
         if (preg_match('/сток.?исток|uси|uds|vds/u', $l)) return 'u_ds_max';
-        if (preg_match('/ток стока|iс\b|id\b/u', $l)) return 'i_d_max';
-        if (preg_match('/мощность|pmax|pс|pd\b/u', $l)) return 'p_max';
+        if (preg_match('/мощност|pmax|рmax|pси|рси|pс\b|pd\b/u', $l)) return 'p_max';
+    } elseif ($typeSlug === 'led') {
+        if (preg_match('/цвет/u', $l)) return 'color';
+        if (preg_match('/прямое напряжение|uпр/u', $l)) return 'u_fwd';
+        if (preg_match('/макс.*прямой ток|iпр\s*макс|iпр\s*мах|iпр,\s*ма/u', $l)) return 'i_fwd_max';
+        if (preg_match('/сила света|iv,/u', $l)) return 'luminous_intensity';
+    } elseif ($typeSlug === 'regulator_ic') {
+        if (preg_match('/выходное напряжение|диапазон выходного напряжения/u', $l)) return 'u_out';
+        if (preg_match('/входное напряжение|uвх/u', $l)) return 'u_in_max';
+        if (preg_match('/выходной ток|пиковый ток/u', $l)) return 'i_out_max';
+        if (preg_match('/падение напряжения/u', $l)) return 'u_drop';
+    } elseif ($typeSlug === 'ic') {
+        if (preg_match('/напряжение питания|uпит|ucc|vcc/u', $l)) return 'u_cc';
+        if (preg_match('/ток потребления|ток покоя/u', $l)) return 'i_cc_max';
+        if (preg_match('/время задержки/u', $l)) return 't_pd';
+    } elseif ($typeSlug === 'switch') {
+        if (preg_match('/напряжение\b(?!.*прочност)/u', $l)) return 'u_max';
+        if (preg_match('/сила .*тока|\bток\b/u', $l)) return 'i_max';
+        if (preg_match('/сопротивление контакта/u', $l)) return 'r_contact';
+    } elseif ($typeSlug === 'transformer') {
+        if (preg_match('/мощност/u', $l)) return 'p_nom';
+        if (preg_match('/напряжения вторичных|переменное напряжение на обмотке/u', $l)) return 'u_sec';
+        if (preg_match('/токи вторичных/u', $l)) return 'i_sec';
     } elseif ($typeSlug === 'diode') {
         if (preg_match('/обратное напряжение|uобр|urrm|vrrm|vr\b/u', $l)) return 'u_rev_max';
         if (preg_match('/прямой ток(?! импульс)|постоянный прямой ток|if\b|imax/u', $l)) return 'i_fwd_max';
@@ -128,6 +151,29 @@ function map_label_to_attr(string $typeSlug, string $label): ?string
     return null;
 }
 
+function normalize_led_color(string $text): ?string
+{
+    $l = utf8_lower(trim($text));
+    if (preg_match('/красн/u', $l)) return 'красный';
+    if (preg_match('/ж[её]лт/u', $l)) return 'желтый';
+    if (preg_match('/зел[её]н/u', $l)) return 'зеленый';
+    if (preg_match('/оранж/u', $l)) return 'оранжевый';
+    if (preg_match('/бел/u', $l)) return 'белый';
+    return null;
+}
+
+function detect_fet_channel(string $text): string
+{
+    $l = utf8_lower($text);
+    if (preg_match('/p-канал|р-канал|p-тип|р-тип|с каналом p/u', $l)) {
+        return 'p';
+    }
+    if (preg_match('/n-канал|н-канал|n-тип|с каналом n/u', $l)) {
+        return 'n';
+    }
+    return '';
+}
+
 /**
  * Определяет тип HTML-страницы и парсит её таблицы.
  */
@@ -149,6 +195,9 @@ function parse_component_page(string $filePath, string $typeSlug, string $defaul
     $xpath = new DOMXPath($dom);
     $h1Nodes = $xpath->query('//div[@id="content"]//h1');
     $h1 = $h1Nodes->length > 0 ? trim($h1Nodes->item(0)->textContent) : $defaultName;
+    $contentNodes = $xpath->query('//div[@id="content"]');
+    $pageText = $contentNodes->length > 0 ? $contentNodes->item(0)->textContent : '';
+    $fetChannel = ($typeSlug === 'transistor_fet') ? detect_fet_channel($pageText) : '';
 
     $tables = $xpath->query('//div[@id="content"]//table');
     $items = [];
@@ -226,10 +275,26 @@ function parse_component_page(string $filePath, string $typeSlug, string $defaul
         }
 
         // Формат 2: матричная таблица (заголовки — параметры, строки — модели/ряд номиналов)
-        if ($colCount >= 3 && ($row0[0]['is_th'] || preg_match('/^(тип|серия|марка)/iu', $row0[0]['text'])) && !preg_match('/^(параметр|характеристика)/iu', $row0[0]['text'])) {
+        if ($colCount >= 3 && ($row0[0]['is_th'] || preg_match('/^(тип|серия|марка)/iu', $row0[0]['text'])) && !preg_match('/^(параметр|характеристика|наименование)/iu', $row0[0]['text'])) {
+            $dataStartRow = 1;
+            $hasSecondHdr = false;
+            if (count($grid) > 2) {
+                $r1c0 = trim($grid[1][0]['text'] ?? '');
+                if (($grid[1][0]['is_th'] ?? false) || $r1c0 === $row0[0]['text'] || preg_match('/^(тип|серия|марка)/iu', $r1c0)) {
+                    $hasSecondHdr = true;
+                    $dataStartRow = 2;
+                }
+            }
+
             $colAttrs = [];
             for ($c = 1; $c < $colCount; $c++) {
                 $hdr = $row0[$c]['text'];
+                if ($hasSecondHdr) {
+                    $hdr2 = trim($grid[1][$c]['text'] ?? '');
+                    if ($hdr2 !== '' && $hdr2 !== $hdr) {
+                        $hdr .= ' ' . $hdr2;
+                    }
+                }
                 $ak = map_label_to_attr($typeSlug, $hdr);
                 $colAttrs[$c] = [
                     'key' => $ak,
@@ -237,34 +302,73 @@ function parse_component_page(string $filePath, string $typeSlug, string $defaul
                     'hdr' => $hdr,
                 ];
             }
+
+            $perRowModels = in_array($typeSlug, ['led', 'transistor_fet', 'transformer'], true);
             $seriesValues = [];
-            for ($r = 1; $r < count($grid); $r++) {
+            $rowModels = [];
+
+            for ($r = $dataStartRow; $r < count($grid); $r++) {
                 $row = $grid[$r];
                 // Пропускаем подзаголовки rowspan/colspan
                 if (isset($row[0]['is_th']) && $row[0]['is_th']) {
                     continue;
                 }
+                $rowModelName = trim($row[0]['text'] ?? '');
+                $rowValues = [];
+
                 for ($c = 0; $c < $colCount; $c++) {
                     $ca = $colAttrs[$c] ?? null;
                     if (!$ca || !$ca['key']) {
                         continue;
                     }
-                    $parsed = parse_numeric_range($row[$c]['text'] ?? '', $ca['mult']);
+                    $k = $ca['key'];
+                    $cellTxt = trim($row[$c]['text'] ?? '');
+                    if ($k === 'color') {
+                        $normCol = normalize_led_color($cellTxt);
+                        if ($normCol !== null) {
+                            $rowValues['color'] = ['text' => $normCol];
+                        }
+                        continue;
+                    }
+                    $parsed = parse_numeric_range($cellTxt, $ca['mult'], $k);
                     if ($parsed !== null) {
-                        $k = $ca['key'];
-                        if (!isset($seriesValues[$k])) {
-                            $seriesValues[$k] = $parsed;
+                        $target = $perRowModels ? $rowValues : $seriesValues;
+                        if (!isset($target[$k])) {
+                            $target[$k] = $parsed;
                         } else {
-                            $seriesValues[$k]['min'] = min($seriesValues[$k]['min'], $parsed['min']);
-                            $seriesValues[$k]['max'] = max($seriesValues[$k]['max'], $parsed['max']);
+                            $target[$k]['min'] = min($target[$k]['min'], $parsed['min']);
+                            $target[$k]['max'] = max($target[$k]['max'], $parsed['max']);
+                        }
+                        if ($perRowModels) {
+                            $rowValues = $target;
+                        } else {
+                            $seriesValues = $target;
                         }
                     }
                 }
+
+                if ($perRowModels && $rowModelName !== '' && !empty($rowValues)) {
+                    if (!isset($rowModels[$rowModelName])) {
+                        $rowModels[$rowModelName] = $rowValues;
+                    } else {
+                        foreach ($rowValues as $k => $v) {
+                            if (isset($v['text'])) {
+                                $rowModels[$rowModelName][$k] = $v;
+                            } elseif (!isset($rowModels[$rowModelName][$k])) {
+                                $rowModels[$rowModelName][$k] = $v;
+                            } else {
+                                $rowModels[$rowModelName][$k]['min'] = min($rowModels[$rowModelName][$k]['min'], $v['min']);
+                                $rowModels[$rowModelName][$k]['max'] = max($rowModels[$rowModelName][$k]['max'], $v['max']);
+                            }
+                        }
+                    }
+                }
+
                 // Для резисторов (mlt.html) колонка 0 уже содержит мощность!
                 if ($typeSlug === 'resistor') {
                     $pAttr = map_label_to_attr($typeSlug, $row0[0]['text']);
                     if ($pAttr) {
-                        $parsed0 = parse_numeric_range($row[0]['text'] ?? '', detect_unit_multiplier($row0[0]['text']));
+                        $parsed0 = parse_numeric_range($row[0]['text'] ?? '', detect_unit_multiplier($row0[0]['text'], $pAttr), $pAttr);
                         if ($parsed0 !== null) {
                             if (!isset($seriesValues[$pAttr])) {
                                 $seriesValues[$pAttr] = $parsed0;
@@ -276,8 +380,68 @@ function parse_component_page(string $filePath, string $typeSlug, string $defaul
                     }
                 }
             }
-            if (!empty($seriesValues)) {
+            if ($perRowModels && !empty($rowModels)) {
+                foreach ($rowModels as $mName => $mVals) {
+                    $items[] = ['name' => $mName, 'values' => $mVals];
+                }
+            } elseif (!empty($seriesValues)) {
                 $items[] = ['name' => $defaultName, 'values' => $seriesValues];
+            }
+            continue;
+        }
+
+        // Формат 3а: 3-колоночная таблица (Наименование | Обозначение | Значение)
+        if ($colCount === 3 && preg_match('/обознач/iu', $row0[1]['text'] ?? '') && preg_match('/значен/iu', $row0[2]['text'] ?? '')) {
+            $kvValues = [];
+            for ($r = 1; $r < count($grid); $r++) {
+                $row = $grid[$r];
+                $label = trim(($row[0]['text'] ?? '') . ' ' . ($row[1]['text'] ?? ''));
+                $vText = trim($row[2]['text'] ?? '');
+                $attrKey = map_label_to_attr($typeSlug, $label);
+                if ($attrKey === null) {
+                    continue;
+                }
+                $parsed = parse_numeric_range($vText, detect_unit_multiplier($label, $attrKey), $attrKey);
+                if ($parsed !== null) {
+                    if (!isset($kvValues[$attrKey])) {
+                        $kvValues[$attrKey] = $parsed;
+                    } else {
+                        $kvValues[$attrKey]['min'] = min($kvValues[$attrKey]['min'], $parsed['min']);
+                        $kvValues[$attrKey]['max'] = max($kvValues[$attrKey]['max'], $parsed['max']);
+                    }
+                }
+            }
+            if (!empty($kvValues)) {
+                $items[] = ['name' => $defaultName ?: $h1, 'values' => $kvValues];
+            }
+            continue;
+        }
+
+        // Формат 3б: 4-колоночная таблица (Параметр | Мин | Ном | Макс), напр. stab-78.html
+        if ($colCount === 4 && preg_match('/^параметр/iu', $row0[0]['text'] ?? '') && preg_match('/мин/iu', $row0[1]['text'] ?? '') && preg_match('/макс/iu', $row0[3]['text'] ?? '')) {
+            $kvValues = [];
+            for ($r = 1; $r < count($grid); $r++) {
+                $row = $grid[$r];
+                $kText = trim($row[0]['text'] ?? '');
+                $attrKey = map_label_to_attr($typeSlug, $kText);
+                if ($attrKey === null) {
+                    continue;
+                }
+                $mult = detect_unit_multiplier($kText, $attrKey);
+                $vals = [];
+                foreach ([1, 2, 3] as $ci) {
+                    $p = parse_numeric_range($row[$ci]['text'] ?? '', $mult, $attrKey);
+                    if ($p !== null) {
+                        $vals[] = $p['min'];
+                        $vals[] = $p['max'];
+                    }
+                }
+                if (!empty($vals)) {
+                    $kvValues[$attrKey] = ['min' => min($vals), 'max' => max($vals)];
+                }
+            }
+            if (!empty($kvValues)) {
+                $items[] = ['name' => $defaultName ?: $h1, 'values' => $kvValues];
             }
             continue;
         }
@@ -299,6 +463,13 @@ function parse_component_page(string $filePath, string $typeSlug, string $defaul
                 }
                 $fullLabel = $currentPrefix !== '' ? ($currentPrefix . ' ' . $kText) : $kText;
                 $attrKey = map_label_to_attr($typeSlug, $fullLabel);
+                if ($attrKey === null && $currentPrefix !== '') {
+                    // В некоторых таблицах (kp302.html) подзаголовок-секция содержит параметр, а kText — марку
+                    $attrKey = map_label_to_attr($typeSlug, $currentPrefix);
+                    if ($attrKey !== null) {
+                        $fullLabel = $currentPrefix;
+                    }
+                }
                 if ($attrKey === null) {
                     if ($kText !== '' && $vText !== '') {
                         $unrecognized[] = $kText;
@@ -324,6 +495,15 @@ function parse_component_page(string $filePath, string $typeSlug, string $defaul
     // Если таблицы не дали отдельных модификаций, создаём 1 запись по умолчанию (для поиска по имени)
     if (empty($items)) {
         $items[] = ['name' => $defaultName ?: $h1, 'values' => []];
+    }
+
+    if ($fetChannel !== '') {
+        foreach ($items as &$itRef) {
+            if (!isset($itRef['values']['channel'])) {
+                $itRef['values']['channel'] = ['text' => $fetChannel];
+            }
+        }
+        unset($itRef);
     }
 
     return [

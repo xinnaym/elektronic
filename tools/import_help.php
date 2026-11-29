@@ -31,11 +31,8 @@ function classify_link(string $urlPath): array
     $subtype = '';
 
     if (strpos($p, 'help/vt/') === 0) {
-        if (strpos($p, 'polev') !== false || strpos($p, 'vtp-') !== false || strpos($p, 'kp') !== false || strpos($p, 'irf') !== false) {
-            // Уточняется ниже по папке
-        }
-        if (strpos($p, 'vtp-') !== false || strpos($p, 'polevoy') !== false || strpos($p, 'vt-polev') !== false) {
-            return ['type' => 'transistor_fet', 'subtype' => '', 'origin' => (strpos($p, 'rus') !== false ? 'rus' : 'foreign')];
+        if (strpos($p, 'vt-field') !== false || strpos($p, 'vtp-') !== false || strpos($p, 'polevoy') !== false || strpos($p, 'vt-polev') !== false) {
+            return ['type' => 'transistor_fet', 'subtype' => '', 'origin' => (strpos($p, 'rus') !== false || strpos($p, '/kp') !== false ? 'rus' : 'foreign')];
         }
         if (strpos($p, 'pnp') !== false) $subtype = 'p-n-p';
         elseif (strpos($p, 'npn') !== false) $subtype = 'n-p-n';
@@ -43,14 +40,14 @@ function classify_link(string $urlPath): array
         return ['type' => 'transistor_bipolar', 'subtype' => $subtype, 'origin' => $origin];
     }
     if (strpos($p, 'help/vd/') === 0) {
-        if (strpos($p, 'led') !== false || strpos($p, 'svetodiod') !== false || strpos($p, 'al307') !== false) {
+        if (strpos($p, 'led') !== false || strpos($p, 'svetodiod') !== false || strpos($p, 'al307') !== false || strpos($p, 'al336') !== false) {
             return ['type' => 'led', 'subtype' => '', 'origin' => ''];
         }
         $origin = (strpos($p, '/1n') !== false || strpos($p, '/bat') !== false || strpos($p, '/mb') !== false || strpos($p, '/kbpc') !== false) ? 'foreign' : 'rus';
         return ['type' => 'diode', 'subtype' => '', 'origin' => $origin];
     }
     if (strpos($p, 'help/stab/') === 0) {
-        if (strpos($p, '78') !== false || strpos($p, '79') !== false || strpos($p, 'lm317') !== false || strpos($p, 'kr142') !== false) {
+        if (strpos($p, '78') !== false || strpos($p, '79') !== false || strpos($p, 'lm317') !== false || strpos($p, 'lm338') !== false || strpos($p, 'tl431') !== false || strpos($p, 'kr142') !== false) {
             return ['type' => 'regulator_ic', 'subtype' => '', 'origin' => ''];
         }
         return ['type' => 'zener', 'subtype' => '', 'origin' => ''];
@@ -145,6 +142,16 @@ if ($doParse) {
             if (in_array($cls['type'], ['transistor_bipolar', 'diode'], true) && $cls['origin'] !== '') {
                 $vals['origin'] = ['text' => $cls['origin']];
             }
+            if ($cls['type'] === 'ic') {
+                $lp = strtolower($pageUrl);
+                if (strpos($lp, 'k155') !== false || strpos($lp, 'ttl') !== false) {
+                    $vals['logic_family'] = ['text' => 'ttl'];
+                } elseif (strpos($lp, 'k176') !== false || strpos($lp, 'k561') !== false || strpos($lp, 'kmop') !== false) {
+                    $vals['logic_family'] = ['text' => 'cmos'];
+                } else {
+                    $vals['logic_family'] = ['text' => 'analog'];
+                }
+            }
 
             // Формируем краткую сводку
             $summaryParts = [];
@@ -172,7 +179,7 @@ if ($doParse) {
             ];
         }
 
-        if (!$hasNumeric && in_array($cls['type'], ['transistor_bipolar', 'transistor_fet', 'diode', 'zener', 'thyristor', 'resistor', 'capacitor', 'varistor'], true)) {
+        if (!$hasNumeric && in_array($cls['type'], ['transistor_bipolar', 'transistor_fet', 'diode', 'zener', 'thyristor', 'resistor', 'capacitor', 'varistor', 'led', 'regulator_ic', 'transformer'], true)) {
             $emptyPages[] = "$pageUrl ($linkText)";
         }
     }

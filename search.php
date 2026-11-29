@@ -168,6 +168,7 @@ $rows = [];
 $totalPages = 0;
 $missingDataPages = 0;
 $limit = 200;
+$hasSearched = get_str_param('do_search') === '1';
 
 if ($pdo !== null) {
     $types = $pdo->query('SELECT id, slug, name_ru, has_specs, notice_ru FROM component_types ORDER BY sort_order, id')->fetchAll();
@@ -187,6 +188,7 @@ if ($pdo !== null) {
         $stmtAttr->execute([':tid' => (int)$selectedType['id']]);
         $attrs = $stmtAttr->fetchAll();
 
+        if ($hasSearched) {
         $where = ['c.type_id = :type_id'];
         $params = [':type_id' => (int)$selectedType['id']];
         $activeNumericKeys = [];
@@ -337,6 +339,7 @@ if ($pdo !== null) {
                 'mods' => $mods,
             ];
         }
+        }
     }
 }
 
@@ -359,6 +362,7 @@ if ($isFragment) {
 
     echo json_encode([
         'error' => $dbError,
+        'hasSearched' => $hasSearched,
         'fieldsHtml' => render_form_fields($attrs),
         'resultsTitle' => $selectedType ? $selectedType['name_ru'] : 'Результаты поиска',
         'statusText' => $statusText,
@@ -413,6 +417,7 @@ header('Content-Type: text/html; charset=utf-8');
       <p class="warning"><?= h($dbError) ?></p>
     <?php else: ?>
       <form id="search-form" class="search-panel" action="search.php" method="get">
+        <input type="hidden" name="do_search" value="1" />
         <div class="search-type-row">
           <label for="component-type">Тип компонента:</label>
           <select id="component-type" name="type" class="search-select">
@@ -446,13 +451,13 @@ header('Content-Type: text/html; charset=utf-8');
         }
         $noticeText = implode(' ', $noticeParts);
       ?>
-      <p id="search-status" class="search-status"><strong><?= h($statusText) ?></strong></p>
-      <p id="search-notice" class="search-notice"<?= $noticeText === '' ? ' style="display:none;"' : '' ?>><?= h($noticeText) ?></p>
+      <p id="search-status" class="search-status"<?= !$hasSearched ? ' style="display:none;"' : '' ?>><strong><?= h($statusText) ?></strong></p>
+      <p id="search-notice" class="search-notice"<?= (!$hasSearched || $noticeText === '') ? ' style="display:none;"' : '' ?>><?= h($noticeText) ?></p>
 
-      <div class="tema1" id="results-box">
+      <div class="search-results-box" id="results-box"<?= !$hasSearched ? ' style="display:none;"' : '' ?>>
         <h3 id="results-title"><?= h($selectedType ? $selectedType['name_ru'] : 'Результаты поиска') ?></h3>
         <ul id="results-list"><?= render_results_list($rows) ?></ul>
-        <p id="results-empty" class="search-empty"<?= empty($rows) ? '' : ' style="display:none;"' ?>>По заданным параметрам компоненты не найдены.</p>
+        <p id="results-empty" class="search-empty"<?= ($hasSearched && empty($rows)) ? '' : ' style="display:none;"' ?>>По заданным параметрам компоненты не найдены.</p>
       </div>
     <?php endif; ?>
 
@@ -476,6 +481,7 @@ header('Content-Type: text/html; charset=utf-8');
   var resetBtn = document.getElementById('reset-btn');
   var statusEl = document.getElementById('search-status');
   var noticeEl = document.getElementById('search-notice');
+  var resultsBox = document.getElementById('results-box');
   var titleEl = document.getElementById('results-title');
   var listEl = document.getElementById('results-list');
   var emptyEl = document.getElementById('results-empty');
@@ -489,17 +495,26 @@ header('Content-Type: text/html; charset=utf-8');
         if (updateFields) {
           fieldsBox.innerHTML = data.fieldsHtml;
         }
-        titleEl.textContent = data.resultsTitle;
-        statusEl.innerHTML = '<strong></strong>';
-        statusEl.firstChild.textContent = data.statusText;
-        if (data.noticeText) {
-          noticeEl.textContent = data.noticeText;
-          noticeEl.style.display = 'block';
+        if (data.hasSearched) {
+          titleEl.textContent = data.resultsTitle;
+          statusEl.innerHTML = '<strong></strong>';
+          statusEl.firstChild.textContent = data.statusText;
+          statusEl.style.display = 'block';
+          if (data.noticeText) {
+            noticeEl.textContent = data.noticeText;
+            noticeEl.style.display = 'block';
+          } else {
+            noticeEl.style.display = 'none';
+          }
+          listEl.innerHTML = data.resultsHtml;
+          emptyEl.style.display = data.isEmpty ? 'block' : 'none';
+          resultsBox.style.display = 'block';
         } else {
+          statusEl.style.display = 'none';
           noticeEl.style.display = 'none';
+          listEl.innerHTML = '';
+          resultsBox.style.display = 'none';
         }
-        listEl.innerHTML = data.resultsHtml;
-        emptyEl.style.display = data.isEmpty ? 'block' : 'none';
 
         urlParams.delete('fragment');
         if (window.history && window.history.replaceState) {
