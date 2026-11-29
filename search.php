@@ -132,6 +132,40 @@ function render_form_fields(array $attrs): string
     return (string)ob_get_clean();
 }
 
+function short_attr_label(string $labelRu): string
+{
+    $s = preg_replace('/\s*\((?:не менее|не более)\)/iu', '', $labelRu) ?? $labelRu;
+    return trim(preg_replace('/,\s*(В|А|Ом|Ф|Вт|Гц|Дж|с|мкд)$/u', '', $s) ?? $s);
+}
+
+function format_num_clean(float $v): string
+{
+    if (abs($v) < 1e-12) {
+        return '0';
+    }
+    if (abs($v) >= 1000 || abs($v) >= 0.01) {
+        $s = number_format($v, 4, '.', '');
+    } else {
+        $s = rtrim(sprintf('%.6G', $v), '.');
+        return $s;
+    }
+    return rtrim(rtrim($s, '0'), '.');
+}
+
+function format_spec_range(?float $minSi, ?float $maxSi, float $mult, string $unitLabel): string
+{
+    if ($minSi === null && $maxSi === null) {
+        return '';
+    }
+    $m = ($mult > 0) ? $mult : 1.0;
+    $a = ($minSi ?? $maxSi) / $m;
+    $b = ($maxSi ?? $minSi) / $m;
+    $valStr = (abs($a - $b) <= 1e-9 * max(1.0, abs($a), abs($b)))
+        ? format_num_clean($a)
+        : (format_num_clean(min($a, $b)) . '–' . format_num_clean(max($a, $b)));
+    return $unitLabel !== '' ? ($valStr . ' ' . $unitLabel) : $valStr;
+}
+
 /**
  * Рендерит список результатов в стиле help.html (единый серверный рендерер).
  */
@@ -146,11 +180,15 @@ function render_results_list(array $rows): string
         $title = $row['display_name'];
         $summary = $row['summary'];
         $mods = $row['mods'];
+        $specs = $row['matched_specs'] ?? [];
         ?>
         <li>
           <a href="<?= h($href) ?>"><?= h($title) ?></a>
           <?php if ($summary !== ''): ?>
             <span class="search-meta"> — <?= h($summary) ?></span>
+          <?php endif; ?>
+          <?php if (!empty($specs)): ?>
+            <div class="search-matched-specs"><?= h(implode(' · ', $specs)) ?></div>
           <?php endif; ?>
           <?php if (count($mods) > 1): ?>
             <?php
@@ -196,7 +234,7 @@ if ($pdo !== null) {
         if ($hasSearched) {
         $where = ['c.type_id = :type_id'];
         $params = [':type_id' => (int)$selectedType['id']];
-        $activeNumericKeys = [];
+        $activeFilters = [];
         $paramIdx = 0;
 
         $qName = get_str_param('name');
@@ -213,13 +251,22 @@ if ($pdo !== null) {
             $mode = $a['match_mode'];
             $mults = $a['unit_multipliers_json'] ? json_decode($a['unit_multipliers_json'], true) : null;
             $mult = 1.0;
+            $unitLabel = (string)$a['unit'];
             if (is_array($mults)) {
                 $uRaw = parse_float_param($k . '_unit');
-                $allowedMults = array_map(static fn($m) => (float)$m[0], $mults);
-                if ($uRaw !== null && in_array($uRaw, $allowedMults, true)) {
-                    $mult = $uRaw;
+                $matchedUnit = null;
+                foreach ($mults as $m) {
+                    if ($uRaw !== null && abs((float)$m[0] - $uRaw) <= 1e-18) {
+                        $matchedUnit = $m;
+                        break;
+                    }
+                }
+                if ($matchedUnit !== null) {
+                    $mult = (float)$matchedUnit[0];
+                    $unitLabel = (string)$matchedUnit[1];
                 } else {
                     $mult = (float)$mults[0][0];
+                    $unitLabel = (string)$mults[0][1];
                 }
             }
 
@@ -242,7 +289,13 @@ if ($pdo !== null) {
                     $where[] = "EXISTS (SELECT 1 FROM component_values cv WHERE cv.component_id = c.id AND cv.attr_key = $pKey AND cv.val_num_max >= $pVal)";
                     $params[$pKey] = $k;
                     $params[$pVal] = $si - $tol;
-                    $activeNumericKeys[] = $k;
+                    $activeFilters[$k] = [
+                        'key' => $k,
+                        'label' => short_attr_label((string)$a['label_ru']),
+                        'mult' => $mult,
+                        'unit' => $unitLabel,
+                        'target' => $si,
+                    ];
                 }
             } elseif ($mode === 'lte') {
                 $v = parse_float_param($k);
@@ -254,7 +307,13 @@ if ($pdo !== null) {
                     $where[] = "EXISTS (SELECT 1 FROM component_values cv WHERE cv.component_id = c.id AND cv.attr_key = $pKey AND cv.val_num_min <= $pVal)";
                     $params[$pKey] = $k;
                     $params[$pVal] = $si + $tol;
-                    $activeNumericKeys[] = $k;
+                    $activeFilters[$k] = [
+                        'key' => $k,
+                        'label' => short_attr_label((string)$a['label_ru']),
+                        'mult' => $mult,
+                        'unit' => $unitLabel,
+                        'target' => $si,
+                    ];
                 }
             } elseif ($mode === 'overlap' || $mode === 'within') {
                 $vFrom = parse_float_param($k . '_from');
@@ -266,6 +325,8 @@ if ($pdo !== null) {
                     $conds = [];
                     $pKey = ':ak_' . (++$paramIdx);
                     $params[$pKey] = $k;
+                    $siFrom = null;
+                    $siTo = null;
                     if ($mode === 'overlap') {
                         if ($vFrom !== null) {
                             $siFrom = $vFrom * $mult;
@@ -294,7 +355,14 @@ if ($pdo !== null) {
                         }
                     }
                     $where[] = "EXISTS (SELECT 1 FROM component_values cv WHERE cv.component_id = c.id AND cv.attr_key = $pKey AND " . implode(' AND ', $conds) . ")";
-                    $activeNumericKeys[] = $k;
+                    $target = ($siFrom !== null && $siTo !== null) ? (($siFrom + $siTo) / 2.0) : ($siFrom ?? $siTo);
+                    $activeFilters[$k] = [
+                        'key' => $k,
+                        'label' => short_attr_label((string)$a['label_ru']),
+                        'mult' => $mult,
+                        'unit' => $unitLabel,
+                        'target' => $target,
+                    ];
                 }
             }
         }
@@ -305,23 +373,55 @@ if ($pdo !== null) {
         $stmtCnt->execute($params);
         $totalPages = (int)$stmtCnt->fetchColumn();
 
+        $scoreExprParts = [];
+        $rowsParams = $params;
+        if (!empty($activeFilters)) {
+            $sIdx = 0;
+            foreach ($activeFilters as $af) {
+                $sIdx++;
+                $sk = ':sk_' . $sIdx;
+                $st1 = ':st1_' . $sIdx;
+                $st2 = ':st2_' . $sIdx;
+                $st3 = ':st3_' . $sIdx;
+                $sd = ':sd_' . $sIdx;
+                $rowsParams[$sk] = $af['key'];
+                $rowsParams[$st1] = $af['target'];
+                $rowsParams[$st2] = $af['target'];
+                $rowsParams[$st3] = $af['target'];
+                $rowsParams[$sd] = max(abs($af['target']), 1e-9);
+                $scoreExprParts[] = "COALESCE((
+                    SELECT MIN(
+                        CASE
+                            WHEN $st1 BETWEEN cv.val_num_min AND cv.val_num_max THEN 0
+                            ELSE LEAST(ABS(cv.val_num_min - $st2), ABS(cv.val_num_max - $st3)) / $sd
+                        END
+                    )
+                    FROM component_values cv
+                    WHERE cv.component_id = c.id AND cv.attr_key = $sk AND cv.val_num_min IS NOT NULL
+                ), 999999)";
+            }
+        }
+        $scoreSql = !empty($scoreExprParts) ? ('MIN(' . implode(' + ', $scoreExprParts) . ')') : '0';
+
         $sql = "
             SELECT
                 c.page_url,
                 MIN(c.anchor) AS anchor,
                 MIN(c.name) AS display_name,
-                MIN(c.summary) AS summary
+                MIN(c.summary) AS summary,
+                $scoreSql AS best_score
             FROM components c
             WHERE $whereSql
             GROUP BY c.page_url
-            ORDER BY display_name ASC
+            ORDER BY best_score ASC, display_name ASC
             LIMIT " . (int)$limit;
 
         $stmtRows = $pdo->prepare($sql);
-        $stmtRows->execute($params);
+        $stmtRows->execute($rowsParams);
         $pageRows = $stmtRows->fetchAll();
 
         $modsByPage = [];
+        $specsByPage = [];
         if (!empty($pageRows)) {
             $inPlaceholders = [];
             $modsParams = $params;
@@ -330,25 +430,67 @@ if ($pdo !== null) {
                 $inPlaceholders[] = $ph;
                 $modsParams[$ph] = $pr['page_url'];
             }
+            $inListSql = implode(', ', $inPlaceholders);
             $sqlMods = "
                 SELECT DISTINCT c.page_url, c.name
                 FROM components c
-                WHERE $whereSql AND c.page_url IN (" . implode(', ', $inPlaceholders) . ")
+                WHERE $whereSql AND c.page_url IN ($inListSql)
                 ORDER BY c.name ASC";
             $stmtMods = $pdo->prepare($sqlMods);
             $stmtMods->execute($modsParams);
             foreach ($stmtMods->fetchAll() as $mr) {
                 $modsByPage[$mr['page_url']][] = $mr['name'];
             }
+
+            if (!empty($activeFilters)) {
+                $attrPlaceholders = [];
+                $specParams = $params;
+                $aIdx = 0;
+                foreach ($activeFilters as $ak => $_) {
+                    $aph = ':sattr_' . (++$aIdx);
+                    $attrPlaceholders[] = $aph;
+                    $specParams[$aph] = $ak;
+                }
+                foreach ($pageRows as $idx => $pr) {
+                    $specParams[':spurl_' . $idx] = $pr['page_url'];
+                }
+                $spInListSql = implode(', ', array_map(static fn($i) => ':spurl_' . $i, array_keys($pageRows)));
+                $sqlSpecs = "
+                    SELECT c.page_url, cv.attr_key, MIN(cv.val_num_min) AS min_v, MAX(cv.val_num_max) AS max_v
+                    FROM components c
+                    JOIN component_values cv ON cv.component_id = c.id
+                    WHERE $whereSql
+                      AND c.page_url IN ($spInListSql)
+                      AND cv.attr_key IN (" . implode(', ', $attrPlaceholders) . ")
+                      AND cv.val_num_min IS NOT NULL
+                    GROUP BY c.page_url, cv.attr_key";
+                $stmtSpecs = $pdo->prepare($sqlSpecs);
+                $stmtSpecs->execute($specParams);
+                foreach ($stmtSpecs->fetchAll() as $sr) {
+                    $af = $activeFilters[$sr['attr_key']] ?? null;
+                    if (!$af) continue;
+                    $fmt = format_spec_range((float)$sr['min_v'], (float)$sr['max_v'], $af['mult'], $af['unit']);
+                    if ($fmt !== '') {
+                        $specsByPage[$sr['page_url']][$sr['attr_key']] = $af['label'] . ': ' . $fmt;
+                    }
+                }
+            }
         }
 
         foreach ($pageRows as $r) {
+            $orderedSpecs = [];
+            foreach ($activeFilters as $ak => $_) {
+                if (isset($specsByPage[$r['page_url']][$ak])) {
+                    $orderedSpecs[] = $specsByPage[$r['page_url']][$ak];
+                }
+            }
             $rows[] = [
                 'page_url' => $r['page_url'],
                 'anchor' => $r['anchor'],
                 'display_name' => $r['display_name'],
                 'summary' => $r['summary'],
                 'mods' => $modsByPage[$r['page_url']] ?? [$r['display_name']],
+                'matched_specs' => $orderedSpecs,
             ];
         }
         }

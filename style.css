@@ -892,6 +892,13 @@ body.search-page #content {
   font-size: 14px;
 }
 
+.search-results-box .search-matched-specs {
+  color: #142D5C;
+  font-size: 13px;
+  font-weight: bold;
+  margin-top: 3px;
+}
+
 .search-results-box .search-mods {
   color: #2c4a63;
   font-size: 13px;
