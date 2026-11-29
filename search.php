@@ -300,20 +300,6 @@ if ($pdo !== null) {
         $stmtCnt->execute($params);
         $totalPages = (int)$stmtCnt->fetchColumn();
 
-        // Считаем страницы без данных по активным числовым фильтрам
-        if (!empty($activeNumericKeys)) {
-            $missConds = [];
-            $missParams = [':tid' => (int)$selectedType['id']];
-            foreach ($activeNumericKeys as $idx => $ak) {
-                $mk = ':mak_' . $idx;
-                $missParams[$mk] = $ak;
-                $missConds[] = "NOT EXISTS (SELECT 1 FROM component_values cv WHERE cv.component_id = c.id AND cv.attr_key = $mk AND cv.val_num_min IS NOT NULL)";
-            }
-            $stmtMiss = $pdo->prepare("SELECT COUNT(DISTINCT c.page_url) FROM components c WHERE c.type_id = :tid AND (" . implode(' OR ', $missConds) . ")");
-            $stmtMiss->execute($missParams);
-            $missingDataPages = (int)$stmtMiss->fetchColumn();
-        }
-
         $sql = "
             SELECT
                 c.page_url,
@@ -355,9 +341,6 @@ if ($isFragment) {
     $noticeParts = [];
     if ($selectedType && $selectedType['notice_ru'] !== '') {
         $noticeParts[] = $selectedType['notice_ru'];
-    }
-    if ($missingDataPages > 0) {
-        $noticeParts[] = "Компонентов без данных по выбранным параметрам (не учтены): $missingDataPages.";
     }
 
     echo json_encode([
@@ -445,9 +428,6 @@ header('Content-Type: text/html; charset=utf-8');
         $noticeParts = [];
         if ($selectedType && $selectedType['notice_ru'] !== '') {
             $noticeParts[] = $selectedType['notice_ru'];
-        }
-        if ($missingDataPages > 0) {
-            $noticeParts[] = "Компонентов без данных по выбранным параметрам (не учтены): $missingDataPages.";
         }
         $noticeText = implode(' ', $noticeParts);
       ?>
