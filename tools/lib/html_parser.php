@@ -177,7 +177,7 @@ function detect_fet_channel(string $text): string
 /**
  * Определяет тип HTML-страницы и парсит её таблицы.
  */
-function parse_component_page(string $filePath, string $typeSlug, string $defaultName): array
+function parse_component_page(string $filePath, string $typeSlug, string $defaultName, string $rowMode = ''): array
 {
     $raw = @file_get_contents($filePath);
     if ($raw === false) {
@@ -323,7 +323,9 @@ function parse_component_page(string $filePath, string $typeSlug, string $defaul
                 ];
             }
 
-            $perRowModels = in_array($typeSlug, ['led', 'transistor_fet', 'transformer'], true);
+            $perRowModels = ($rowMode !== '')
+                ? ($rowMode === 'per_row')
+                : in_array($typeSlug, ['led', 'transistor_fet', 'transformer'], true);
             $seriesValues = [];
             $rowModels = [];
 

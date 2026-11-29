@@ -153,7 +153,12 @@ function render_results_list(array $rows): string
             <span class="search-meta"> — <?= h($summary) ?></span>
           <?php endif; ?>
           <?php if (count($mods) > 1): ?>
-            <div class="search-mods">Модификации: <?= h(implode(', ', $mods)) ?></div>
+            <?php
+              $maxShowMods = 10;
+              $modsShown = array_slice($mods, 0, $maxShowMods);
+              $modsRest = count($mods) - count($modsShown);
+            ?>
+            <div class="search-mods">Модификации: <?= h(implode(', ', $modsShown)) ?><?= $modsRest > 0 ? h(" и ещё $modsRest") : '' ?></div>
           <?php endif; ?>
         </li>
         <?php
@@ -305,8 +310,7 @@ if ($pdo !== null) {
                 c.page_url,
                 MIN(c.anchor) AS anchor,
                 MIN(c.name) AS display_name,
-                MIN(c.summary) AS summary,
-                GROUP_CONCAT(DISTINCT c.name ORDER BY c.name SEPARATOR '||') AS mods_raw
+                MIN(c.summary) AS summary
             FROM components c
             WHERE $whereSql
             GROUP BY c.page_url
@@ -315,14 +319,36 @@ if ($pdo !== null) {
 
         $stmtRows = $pdo->prepare($sql);
         $stmtRows->execute($params);
-        foreach ($stmtRows->fetchAll() as $r) {
-            $mods = array_filter(explode('||', (string)$r['mods_raw']), static fn($x) => $x !== '');
+        $pageRows = $stmtRows->fetchAll();
+
+        $modsByPage = [];
+        if (!empty($pageRows)) {
+            $inPlaceholders = [];
+            $modsParams = $params;
+            foreach ($pageRows as $idx => $pr) {
+                $ph = ':purl_' . $idx;
+                $inPlaceholders[] = $ph;
+                $modsParams[$ph] = $pr['page_url'];
+            }
+            $sqlMods = "
+                SELECT DISTINCT c.page_url, c.name
+                FROM components c
+                WHERE $whereSql AND c.page_url IN (" . implode(', ', $inPlaceholders) . ")
+                ORDER BY c.name ASC";
+            $stmtMods = $pdo->prepare($sqlMods);
+            $stmtMods->execute($modsParams);
+            foreach ($stmtMods->fetchAll() as $mr) {
+                $modsByPage[$mr['page_url']][] = $mr['name'];
+            }
+        }
+
+        foreach ($pageRows as $r) {
             $rows[] = [
                 'page_url' => $r['page_url'],
                 'anchor' => $r['anchor'],
                 'display_name' => $r['display_name'],
                 'summary' => $r['summary'],
-                'mods' => $mods,
+                'mods' => $modsByPage[$r['page_url']] ?? [$r['display_name']],
             ];
         }
         }

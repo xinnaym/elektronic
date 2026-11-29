@@ -85,12 +85,43 @@ assert_approx($p4['items'][0]['values']['r_nom']['min'] ?? -1, 1.0, 'MLT r_nom m
 $p5 = parse_component_page($root . '/help/varistor/tvr.html', 'varistor', 'TVR');
 assert_approx($p5['items'][0]['values']['u_var']['min'] ?? -1, 18.0, 'TVR u_var min');
 
-// 4. Граничный допуск DOUBLE (100 нФ == 1e-7 Ф)
+// 4. Граничный допуск DOUBLE (100 нФ == 1e-7 Ф) и отрицательные границы
 $dbVal = 1e-7;
 $userVal = 100.0 * 1e-9;
 $tol = abs($userVal) * 1e-9;
 assert_eq($dbVal >= ($userVal - $tol), true, 'DOUBLE boundary 100nF >= 1e-7');
 assert_eq($dbVal <= ($userVal + $tol), true, 'DOUBLE boundary 100nF <= 1e-7');
+
+$negDb = -55.0;
+$negUser = -55.0;
+$negTol = abs($negUser) * 1e-9;
+assert_eq($negDb >= ($negUser - $negTol), true, 'DOUBLE negative boundary -55 >= -55 - tol');
+assert_eq($negDb <= ($negUser + $negTol), true, 'DOUBLE negative boundary -55 <= -55 + tol');
+
+// 4.1 Регистрозависимость единиц измерения (мОм vs МОм, мВт vs МВт, мГц vs МГц)
+assert_approx(detect_unit_multiplier('850 мОм', 'r_ds_on'), 1e-3, 'unit mOhm = 1e-3');
+assert_approx(detect_unit_multiplier('10 МОм', 'r_nom'), 1e6, 'unit MOhm = 1e6');
+assert_approx(detect_unit_multiplier('300 мВт', 'p_max'), 1e-3, 'unit mW = 1e-3');
+assert_approx(detect_unit_multiplier('2 МВт', 'p_nom'), 1e6, 'unit MW = 1e6');
+assert_approx(detect_unit_multiplier('50 мГц', 'f_gr'), 1e-3, 'unit mHz = 1e-3');
+assert_approx(detect_unit_multiplier('100 МГц', 'f_gr'), 1e6, 'unit MHz = 1e6');
+
+// 4.2 Золотые тесты новых категорий
+$pFet = parse_component_page($root . '/help/vt/vt-field/irf520.html', 'transistor_fet', 'IRF520', 'per_row');
+assert_approx($pFet['items'][0]['values']['u_ds_max']['max'] ?? -1, 100.0, 'IRF520 u_ds_max');
+assert_approx($pFet['items'][0]['values']['r_ds_on']['max'] ?? -1, 0.27, 'IRF520 r_ds_on');
+
+$pLed = parse_component_page($root . '/help/vd/al307.html', 'led', 'АЛ307', 'per_row');
+assert_eq(count($pLed['items']) >= 10, true, 'AL307 >= 10 modifications');
+
+$pReg = parse_component_page($root . '/help/stab/lm317.html', 'regulator_ic', 'LM317');
+assert_approx($pReg['items'][0]['values']['i_out_max']['max'] ?? -1, 1.5, 'LM317 i_out_max');
+
+$pSw = parse_component_page($root . '/help/swith/mp.html', 'switch', 'МП3, МП9');
+assert_approx($pSw['items'][0]['values']['u_max']['max'] ?? -1, 250.0, 'MP u_max');
+
+$pTr = parse_component_page($root . '/help/transformator/trans-tvk110.html', 'transformer', 'ТВК-110', 'per_row');
+assert_eq(count($pTr['items']), 3, 'TVK-110 3 modifications');
 
 // 5. Целостность parsed.json и db/data.sql
 $parsedFile = __DIR__ . '/out/parsed.json';

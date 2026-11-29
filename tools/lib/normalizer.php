@@ -65,11 +65,18 @@ function normalize_name_translit(string $s): string
  */
 function detect_unit_multiplier(string $text, string $attrKey = ''): float
 {
-    // Различаем мОм (миллиом) и МОм (мегаом) до приведения к нижнему регистру
-    if (preg_match('/(?:^|[\s\d,;])мОм(?:$|[\s,;.\)])/u', $text)) {
-        if ($attrKey === '' || preg_match('/^(r_|r$)/', $attrKey)) {
-            return 1e-3;
-        }
+    // Регистрозависимое различение милли- (м) и мега- (М) до приведения к нижнему регистру
+    if ($attrKey === '' || preg_match('/^(r_|r$)/', $attrKey)) {
+        if (preg_match('/(?:^|[\s\d,;])мОм(?:$|[\s,;.\)])/u', $text)) return 1e-3;
+        if (preg_match('/(?:^|[\s\d,;])МОм(?:$|[\s,;.\)])/u', $text)) return 1e6;
+    }
+    if ($attrKey === '' || preg_match('/^(p_|p$)/', $attrKey)) {
+        if (preg_match('/(?:^|[\s\d,;])мВт(?:$|[\s,;.\)])/u', $text)) return 1e-3;
+        if (preg_match('/(?:^|[\s\d,;])МВт(?:$|[\s,;.\)])/u', $text)) return 1e6;
+    }
+    if ($attrKey === '' || preg_match('/^(f_|f$)/', $attrKey)) {
+        if (preg_match('/(?:^|[\s\d,;])мГц(?:$|[\s,;.\)])/u', $text)) return 1e-3;
+        if (preg_match('/(?:^|[\s\d,;])МГц(?:$|[\s,;.\)])/u', $text)) return 1e6;
     }
 
     $t = utf8_lower($text);

@@ -1,0 +1,15 @@
+{
+  "row_mode": {
+    "led": "per_row",
+    "transistor_fet": "per_row",
+    "transformer": "per_row"
+  },
+  "url_overrides": {
+    "help/vd/al336.html": { "type": "led" },
+    "help/stab/lm338.html": { "type": "regulator_ic" },
+    "help/stab/tl431.html": { "type": "regulator_ic" }
+  },
+  "prefix_overrides": {
+    "help/vt/vt-field/": { "type": "transistor_fet" }
+  }
+}

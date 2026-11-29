@@ -21,14 +21,35 @@ $doParse = in_array('--parse', $args, true) || empty($args);
 $doLoad = in_array('--load', $args, true);
 $doDump = in_array('--dump', $args, true);
 
+$overridesFile = __DIR__ . '/overrides.json';
+$overrides = is_file($overridesFile) ? (json_decode((string)file_get_contents($overridesFile), true) ?: []) : [];
+
 /**
- * Определяет type_slug, subtype, origin по пути из help.html.
+ * Определяет type_slug, subtype, origin по пути из help.html с учётом overrides.json.
  */
-function classify_link(string $urlPath): array
+function classify_link(string $urlPath, array $overrides = []): array
 {
     $p = strtolower($urlPath);
     $origin = '';
     $subtype = '';
+
+    if (isset($overrides['url_overrides'][$urlPath])) {
+        $ov = $overrides['url_overrides'][$urlPath];
+        return [
+            'type' => $ov['type'],
+            'subtype' => $ov['subtype'] ?? '',
+            'origin' => $ov['origin'] ?? '',
+        ];
+    }
+    foreach (($overrides['prefix_overrides'] ?? []) as $pref => $ov) {
+        if (strpos($p, strtolower($pref)) === 0) {
+            return [
+                'type' => $ov['type'],
+                'subtype' => $ov['subtype'] ?? '',
+                'origin' => $ov['origin'] ?? (strpos($p, 'rus') !== false || strpos($p, '/kp') !== false ? 'rus' : 'foreign'),
+            ];
+        }
+    }
 
     if (strpos($p, 'help/vt/') === 0) {
         if (strpos($p, 'vt-field') !== false || strpos($p, 'vtp-') !== false || strpos($p, 'polevoy') !== false || strpos($p, 'vt-polev') !== false) {
@@ -114,9 +135,10 @@ if ($doParse) {
         }
 
         // Если на одну страницу несколько якорных ссылок (например, mp25-42.html), парсим файл один раз
-        $cls = classify_link($pageUrl);
+        $cls = classify_link($pageUrl, $overrides);
+        $rowMode = $overrides['row_mode'][$cls['type']] ?? '';
         if (!isset($seenPages[$pageUrl])) {
-            $seenPages[$pageUrl] = parse_component_page($fullPath, $cls['type'], $linkText);
+            $seenPages[$pageUrl] = parse_component_page($fullPath, $cls['type'], $linkText, $rowMode);
         }
         $parsed = $seenPages[$pageUrl];
 
@@ -187,6 +209,26 @@ if ($doParse) {
         }
     }
     $records = array_values($unique);
+    usort($records, static function (array $a, array $b): int {
+        return ($a['page_url'] <=> $b['page_url']) ?: ($a['name'] <=> $b['name']);
+    });
+
+    // Аудит файлов на диске в help/ vs ссылки в help.html
+    $linkedPages = [];
+    foreach ($matches as $m) {
+        $linkedPages[explode('#', $m[1], 2)[0]] = true;
+    }
+    $orphanFiles = [];
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($rootDir . '/help'));
+    foreach ($it as $f) {
+        if ($f->isFile() && strtolower($f->getExtension()) === 'html' && strpos($f->getPathname(), '_files') === false) {
+            $rel = ltrim(str_replace('\\', '/', substr($f->getPathname(), strlen($rootDir))), '/');
+            if (!isset($linkedPages[$rel]) && !is_reference_article($rel)) {
+                $orphanFiles[] = $rel;
+            }
+        }
+    }
+    sort($orphanFiles);
 
     file_put_contents($outDir . '/parsed.json', json_encode($records, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
 
@@ -194,11 +236,15 @@ if ($doParse) {
     $report[] = "=== ОТЧЁТ ПАРСЕРА help/ ===";
     $report[] = "Ссылок в help.html: " . count($matches);
     $report[] = "Пропущено (обзорные/отсутствующие): " . count($skipped);
+    $report[] = "Файлов в help/ без ссылки в help.html: " . count($orphanFiles);
     $report[] = "Уникальных компонентов/модификаций к загрузке: " . count($records);
     $report[] = "Страниц без числовых параметров (в профильных категориях): " . count($emptyPages);
     $report[] = "";
     $report[] = "--- Пропущенные ссылки ---";
     foreach ($skipped as $s) $report[] = "  - $s";
+    $report[] = "";
+    $report[] = "--- Файлы в help/, не указанные в help.html ---";
+    foreach ($orphanFiles as $of) $report[] = "  - $of";
     $report[] = "";
     $report[] = "--- Страницы без числовых параметров ---";
     foreach ($emptyPages as $ep) $report[] = "  - $ep";
@@ -300,6 +346,10 @@ if ($doLoad || $doDump) {
     }
 
     if ($doDump) {
+        usort($records, static function (array $a, array $b): int {
+            return ($a['page_url'] <=> $b['page_url']) ?: ($a['name'] <=> $b['name']);
+        });
+
         $sql = [];
         $sql[] = "-- Готовый дамп компонентов (сгенерирован tools/import_help.php --dump)";
         $sql[] = "SET NAMES utf8mb4;";
@@ -311,25 +361,28 @@ if ($doLoad || $doDump) {
             return "'" . str_replace(["\\", "'", "\r", "\n"], ["\\\\", "\\'", "\\r", "\\n"], $s) . "'";
         };
 
+        $valRows = [];
+        $compId = 0;
         foreach ($records as $r) {
+            $compId++;
             $sql[] = sprintf(
-                "INSERT INTO `components` (`type_id`, `name`, `name_norm`, `name_translit`, `subtype`, `origin`, `page_url`, `anchor`, `summary`) " .
-                "SELECT `id`, %s, %s, %s, %s, %s, %s, %s, %s FROM `component_types` WHERE `slug` = %s;",
-                $q($r['name']), $q($r['name_norm']), $q($r['name_translit']), $q($r['subtype']),
+                "INSERT INTO `components` (`id`, `type_id`, `name`, `name_norm`, `name_translit`, `subtype`, `origin`, `page_url`, `anchor`, `summary`) " .
+                "SELECT %d, `id`, %s, %s, %s, %s, %s, %s, %s, %s FROM `component_types` WHERE `slug` = %s;",
+                $compId, $q($r['name']), $q($r['name_norm']), $q($r['name_translit']), $q($r['subtype']),
                 $q($r['origin']), $q($r['page_url']), $q($r['anchor']), $q($r['summary']), $q($r['type_slug'])
             );
-            $sql[] = "SET @comp_id = LAST_INSERT_ID();";
             foreach ($r['values'] as $ak => $av) {
                 $vmin = isset($av['min']) ? (string)(float)$av['min'] : 'NULL';
                 $vmax = isset($av['max']) ? (string)(float)$av['max'] : 'NULL';
                 $vtxt = $q((string)($av['text'] ?? ''));
-                $sql[] = sprintf(
-                    "INSERT INTO `component_values` (`component_id`, `attr_key`, `val_num_min`, `val_num_max`, `val_text`) " .
-                    "VALUES (@comp_id, %s, %s, %s, %s);",
-                    $q($ak), $vmin, $vmax, $vtxt
-                );
+                $valRows[] = sprintf("(%d, %s, %s, %s, %s)", $compId, $q($ak), $vmin, $vmax, $vtxt);
             }
         }
+
+        foreach (array_chunk($valRows, 100) as $chunk) {
+            $sql[] = "INSERT INTO `component_values` (`component_id`, `attr_key`, `val_num_min`, `val_num_max`, `val_text`) VALUES\n  " . implode(",\n  ", $chunk) . ";";
+        }
+        $sql[] = "ALTER TABLE `components` AUTO_INCREMENT = " . ($compId + 1) . ";";
         $sql[] = "COMMIT;";
         file_put_contents($rootDir . '/db/data.sql', implode("\n", $sql) . "\n");
         echo "Generated db/data.sql (" . count($records) . " components).\n";
