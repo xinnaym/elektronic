@@ -336,8 +336,8 @@ if ($isFragment) {
     $statusText = $dbError !== null
         ? $dbError
         : ($totalPages > $shown
-            ? "Показано $shown из $totalPages страниц компонентов"
-            : "Найдено страниц компонентов: $totalPages");
+            ? "Показано $shown из $totalPages компонентов"
+            : "Найдено компонентов: $totalPages");
     $noticeParts = [];
     if ($selectedType && $selectedType['notice_ru'] !== '') {
         $noticeParts[] = $selectedType['notice_ru'];
@@ -423,8 +423,8 @@ header('Content-Type: text/html; charset=utf-8');
       <?php
         $shown = count($rows);
         $statusText = ($totalPages > $shown)
-            ? "Показано $shown из $totalPages страниц компонентов"
-            : "Найдено страниц компонентов: $totalPages";
+            ? "Показано $shown из $totalPages компонентов"
+            : "Найдено компонентов: $totalPages";
         $noticeParts = [];
         if ($selectedType && $selectedType['notice_ru'] !== '') {
             $noticeParts[] = $selectedType['notice_ru'];

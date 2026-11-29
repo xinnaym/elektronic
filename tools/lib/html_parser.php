@@ -216,15 +216,35 @@ function parse_component_page(string $filePath, string $typeSlug, string $defaul
         $row0 = $grid[0];
         $colCount = count($row0);
 
+        // Проверяем, не являются ли колонки 1..N названиями параметров (матричная таблица, где col0="Параметр")
+        $paramColsCount = 0;
+        for ($c = 1; $c < $colCount; $c++) {
+            $hdrTxt = trim($row0[$c]['text'] ?? '');
+            if ($hdrTxt !== '' && (map_label_to_attr($typeSlug, $hdrTxt) !== null || preg_match('/,\s*(в|а|ма|мка|вт|мвт|мгц|кгц|пф|мкф|ом|ком|мом|°c)\b/iu', $hdrTxt))) {
+                $paramColsCount++;
+            }
+        }
+
         // Формат 1: сравнительная таблица модификаций (Параметр | Мод1 | Мод2 | ...)
-        if ($colCount >= 3 && preg_match('/^(параметр|характеристика|наименование)/iu', $row0[0]['text'])) {
+        if ($colCount >= 3 && $paramColsCount < 2 && preg_match('/^(параметр|характеристика|наименование)/iu', $row0[0]['text'])) {
             $mods = [];
+            $valueColIdx = null;
             for ($c = 1; $c < $colCount; $c++) {
                 $modName = trim($row0[$c]['text']);
                 if ($modName === '') {
                     continue;
                 }
+                if (preg_match('/^(значени[ея])$/iu', $modName)) {
+                    $valueColIdx = $c;
+                    continue;
+                }
+                if (preg_match('/^(маркировк[аи]|обозначени[ея]|услови[ея].*|примечани[ея]|единиц[аы]|ед\.\s*изм\.?|параметр[ы]?|тип|входной.*|выходной.*)$/iu', $modName)) {
+                    continue;
+                }
                 $mods[$c] = ['name' => $modName, 'values' => []];
+            }
+            if (empty($mods) && $valueColIdx !== null) {
+                $mods[$valueColIdx] = ['name' => $defaultName ?: $h1, 'values' => []];
             }
             $currentPrefix = '';
             for ($r = 1; $r < count($grid); $r++) {
@@ -275,7 +295,7 @@ function parse_component_page(string $filePath, string $typeSlug, string $defaul
         }
 
         // Формат 2: матричная таблица (заголовки — параметры, строки — модели/ряд номиналов)
-        if ($colCount >= 3 && ($row0[0]['is_th'] || preg_match('/^(тип|серия|марка)/iu', $row0[0]['text'])) && !preg_match('/^(параметр|характеристика|наименование)/iu', $row0[0]['text'])) {
+        if ($colCount >= 3 && ($row0[0]['is_th'] || preg_match('/^(тип|серия|марка)/iu', $row0[0]['text']) || $paramColsCount >= 2)) {
             $dataStartRow = 1;
             $hasSecondHdr = false;
             if (count($grid) > 2) {
